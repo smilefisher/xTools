@@ -24,6 +24,8 @@ export default function Shot() {
   const [draft, setDraft] = createSignal<Op | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [toast, setToast] = createSignal("");
+  /// 光标位置：用于在选区上画十字准星，让用户看清当前落点
+  const [cursorPos, setCursorPos] = createSignal<{ x: number; y: number } | null>(null);
   let toastTimer: number | undefined;
 
   const flash = (message: string) => {
@@ -161,6 +163,9 @@ export default function Shot() {
   };
 
   const onPointerMove = (event: PointerEvent) => {
+    // 记录光标位置用于画十字准星（不论是否在拖动）
+    setCursorPos({ x: event.clientX, y: event.clientY });
+
     const mode = dragging();
     if (!mode) return;
 
@@ -207,6 +212,7 @@ export default function Shot() {
     const sel = selection();
     const list = ops();
     const pending = draft();
+    const cursor = cursorPos();
     const box = sel;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -217,6 +223,53 @@ export default function Shot() {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.restore();
+
+    // 画十字准星：截图时光标不明显，用贯穿全屏的准星 + 坐标提示
+    if (cursor) {
+      const scale = dpr();
+      ctx.save();
+      ctx.strokeStyle = "rgba(235, 64, 52, 0.85)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([6, 4]);
+
+      // 横线
+      ctx.beginPath();
+      ctx.moveTo(0, cursor.y);
+      ctx.lineTo(window.innerWidth, cursor.y);
+      ctx.stroke();
+
+      // 竖线
+      ctx.beginPath();
+      ctx.moveTo(cursor.x, 0);
+      ctx.lineTo(cursor.x, window.innerHeight);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+
+      // 坐标标签（跟随光标，带背景块便于阅读）
+      const label = `${Math.round(cursor.x * scale)}, ${Math.round(cursor.y * scale)}`;
+      ctx.font = "bold 12px Consolas, monospace";
+      const metrics = ctx.measureText(label);
+      const padX = 6;
+      const padY = 4;
+      const boxW = metrics.width + padX * 2;
+      const boxH = 12 + padY * 2;
+      // 靠近右/下边缘时翻转到另一侧，避免超出屏幕
+      let bx = cursor.x + 14;
+      let by = cursor.y + 14;
+      if (bx + boxW > window.innerWidth) bx = cursor.x - boxW - 14;
+      if (by + boxH > window.innerHeight) by = cursor.y - boxH - 14;
+
+      ctx.fillStyle = "rgba(20, 22, 26, 0.9)";
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.strokeStyle = "rgba(235, 64, 52, 0.9)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx + 0.5, by + 0.5, boxW - 1, boxH - 1);
+      ctx.fillStyle = "#ff8b7f";
+      ctx.fillText(label, bx + padX, by + padY + 10);
+
+      ctx.restore();
+    }
 
     if (!box || box.w < 1) return;
 
@@ -340,6 +393,7 @@ export default function Shot() {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onPointerLeave={() => setCursorPos(null)}
     >
       <canvas class="shot-canvas" ref={canvas} width={0} height={0} />
 

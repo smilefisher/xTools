@@ -494,6 +494,17 @@ fn create_pin(app: &AppHandle, frame: &capture::Frame, x: i32, y: i32) -> Result
     // 贴图窗同样在后台线程创建，避免命令线程把主线程等死
     let app = app.clone();
     std::thread::spawn(move || {
+        // 贴图窗留 1px 边框空间：透明窗口 + 内侧画边框
+        let border: i32 = 1;
+        let outer_w = pixel_w + (border * 2) as u32;
+        let outer_h = pixel_h + (border * 2) as u32;
+        let outer_x = x - border;
+        let outer_y = y - border;
+        let logical_w = outer_w as f64 / scale;
+        let logical_h = outer_h as f64 / scale;
+        let pos_x = outer_x as f64 / scale;
+        let pos_y = outer_y as f64 / scale;
+
         match WebviewWindowBuilder::new(
             &app,
             &label,
@@ -503,8 +514,8 @@ fn create_pin(app: &AppHandle, frame: &capture::Frame, x: i32, y: i32) -> Result
         .inner_size(logical_w, logical_h)
         .position(pos_x, pos_y)
         .decorations(false)
-        // 贴图是矩形截图，不需要透明；透明分层窗口会被系统附加合成阴影
-        .transparent(false)
+        // 透明窗口才能在图片外围画边框
+        .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
         .resizable(false)
@@ -514,8 +525,8 @@ fn create_pin(app: &AppHandle, frame: &capture::Frame, x: i32, y: i32) -> Result
             Ok(window) => {
                 kill_drop_shadow(&window);
                 // 按物理像素精确对齐，避免 logical→physical 取整后图片被拉伸出一条缝
-                let _ = window.set_size(Size::Physical(PhysicalSize::new(pixel_w, pixel_h)));
-                let _ = window.set_position(Position::Physical(PhysicalPosition::new(x, y)));
+                let _ = window.set_size(Size::Physical(PhysicalSize::new(outer_w, outer_h)));
+                let _ = window.set_position(Position::Physical(PhysicalPosition::new(outer_x, outer_y)));
                 let _ = window.set_focus();
             }
             Err(err) => eprintln!("[pin] 创建贴图窗失败：{err}"),
