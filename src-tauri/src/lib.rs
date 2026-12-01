@@ -8,6 +8,7 @@ mod autostart;
 mod service_install;
 mod hotkey;
 mod dblshift;
+mod overlay_native;
 mod screenshot_probe;
 mod json;
 mod search;
@@ -706,6 +707,7 @@ pub fn run() {
             cmd::json_minify,
             cmd::json_validate,
             cmd::json_query,
+            cmd::shot_ready,
             cmd::window_at,
             cmd::shot_pixels,
             cmd::json_tree,
@@ -750,6 +752,8 @@ pub fn run() {
             shot::prewarm(&handle);
             let shot_hotkey = settings::current().shot_hotkey;
             if let Err(err) = hotkey::register_action(&handle, &shot_hotkey, |app| {
+                // WebView 覆盖层（已做「先解码再显示」，不闪屏）。
+                // 原生 GDI 覆盖层在 overlay_native.rs 里，尚未接通。
                 crate::shot::toggle(app);
             }) {
                 eprintln!("[hotkey] 截图热键 {shot_hotkey} 注册失败：{err}");

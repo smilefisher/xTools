@@ -333,6 +333,11 @@ pub fn json_query(text: String, path: String) -> crate::json::JsonResult {
 }
 
 #[tauri::command]
+pub fn shot_ready() {
+    crate::shot::mark_ready();
+}
+
+#[tauri::command]
 pub fn window_at(x: i32, y: i32) -> Option<crate::screenshot_probe::WindowHit> {
     crate::screenshot_probe::window_at(x, y)
 }

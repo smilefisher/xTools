@@ -57,6 +57,18 @@ impl Frame {
             .map_err(|e| e.to_string())
     }
 
+    /// 直接编码成 PNG 字节，供前端当覆盖层背景图用。
+    pub fn to_png_bytes(&self) -> Result<Vec<u8>, String> {
+        let rgba = self.to_rgba();
+        let image = image::RgbaImage::from_raw(self.width, self.height, rgba)
+            .ok_or_else(|| "图像尺寸不匹配".to_string())?;
+        let mut out = std::io::Cursor::new(Vec::new());
+        image
+            .write_to(&mut out, image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        Ok(out.into_inner())
+    }
+
     /// 写入剪贴板（CF_DIB，32bpp BGRA，自底向上）。
     pub fn to_clipboard(&self) -> Result<(), String> {
         #[cfg(windows)]

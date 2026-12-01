@@ -4,7 +4,7 @@
 //! 回车复制（Rust 侧隐藏窗口后抓屏、写剪贴板）/ Ctrl+回车贴图。
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewUrl,
@@ -15,6 +15,8 @@ use crate::capture;
 pub const SHOT_LABEL: &str = "shot";
 
 static PINS: OnceLock<Mutex<HashMap<u32, Vec<u8>>>> = OnceLock::new();
+/// 前端把背景图画好了没有。显示覆盖层前要等它为 true，否则会闪一帧空白。
+static READY: AtomicBool = AtomicBool::new(false);
 static LAST_RECT: OnceLock<Mutex<Option<(i32, i32, u32, u32)>>> = OnceLock::new();
 /// 唤起时先抓的冻结帧：提交时从它裁剪，保证不把覆盖层遮罩一起截进去
 static FROZEN: OnceLock<Mutex<Option<capture::Frame>>> = OnceLock::new();
@@ -133,6 +135,29 @@ fn kill_drop_shadow(window: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 fn kill_drop_shadow(_window: &tauri::WebviewWindow) {}
 
+/// 关掉窗口显示/隐藏的 DWM 过渡动画。
+/// 覆盖层弹出时如果带淡入动画，看起来就是一次「闪白」，capio 同样做了这一步。
+fn disable_transitions(window: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::HWND;
+
+    // DWMWA_TRANSITIONS_FORCEDISABLED = 14
+    const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 14;
+
+    if let Ok(hwnd) = window.hwnd() {
+        let handle = HWND(hwnd.0 as *mut core::ffi::c_void);
+        unsafe {
+            use windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE;
+            let value: i32 = 1;
+            let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                handle,
+                DWMWINDOWATTRIBUTE(DWMWA_TRANSITIONS_FORCEDISABLED as i32),
+                &value as *const i32 as *const core::ffi::c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
 fn ensure_overlay(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some(window) = overlay_window(app) {
         return Ok(window);
@@ -152,6 +177,10 @@ fn ensure_overlay(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 
 /// 整个虚拟桌面（所有显示器合起来的矩形）。
 /// 只取光标所在显示器会导致「另一块屏截不到」。
+pub fn virtual_screen_public() -> (i32, i32, u32, u32) {
+    virtual_screen()
+}
+
 #[cfg(windows)]
 fn virtual_screen() -> (i32, i32, u32, u32) {
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -216,6 +245,48 @@ pub fn prewarm(app: &AppHandle) {
             eprintln!("[shot] 覆盖层已预热");
         }
     });
+}
+
+/// 原生覆盖层截图入口（热键调用）。
+/// 用 Win32 + GDI 绘制，绕开 WebView2 合成器，做到「按下即出」。
+pub fn start_native(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        use tauri::Manager;
+
+        // 抓帧前把自家窗口全收起来（原生覆盖层是不透明的，露出一点都会被抓进图）
+        let main_win = app.get_webview_window(crate::MAIN_LABEL);
+        if let Some(ref window) = main_win {
+            crate::win::hide_now(window);
+        }
+        hide_own_windows(&app);
+        std::thread::sleep(std::time::Duration::from_millis(80));
+
+        let selection = crate::overlay_native::pick_region(&app);
+
+        // 立刻恢复面板
+        if let Some(ref window) = main_win {
+            let _ = window.show();
+        }
+        restore_own_windows(&app);
+
+        let Some(sel) = selection else {
+            return;
+        };
+        if sel.w < 2 || sel.h < 2 {
+            return;
+        }
+
+        match commit(&app, sel.x, sel.y, sel.w, sel.h, sel.pin, &[]) {
+            Ok(_) => eprintln!("[shot] 原生截图完成 pin={}", sel.pin),
+            Err(err) => eprintln!("[shot] 原生截图提交失败：{err}"),
+        }
+    });
+}
+
+/// 前端通知「背景图已经解码并画好」，可以显示覆盖层了。
+pub fn mark_ready() {
+    READY.store(true, Ordering::SeqCst);
 }
 
 /// 热键入口：打开/关闭覆盖窗。
@@ -284,6 +355,10 @@ pub fn begin(app: &AppHandle) -> Option<serde_json::Value> {
     // 关键：在覆盖层出现之前抓冻结帧，避免把半透明遮罩一起截进图里
     let capture_result = capture::capture_rect(ox, oy, sw as i32, sh as i32);
 
+    // 冻结帧的 PNG（base64），前端拿它当覆盖层背景图。
+    // 这样用户看到的是「拍下来的画面」，而不是实时桌面：
+    // 任务栏被窗口盖住、桌面有动画都不会影响选区视觉。
+    let mut background: Option<String> = None;
     match capture_result {
         Ok(frame) => {
             if std::env::var_os("XTOOLS_SHOT_DUMP").is_some() {
@@ -296,6 +371,11 @@ pub fn begin(app: &AppHandle) -> Option<serde_json::Value> {
                     eprintln!("[shot] 冻结帧已保存：{}", path.display());
                 }
             }
+            if let Ok(png) = frame.to_png_bytes() {
+                use base64::Engine as _;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
+                background = Some(format!("data:image/png;base64,{encoded}"));
+            }
             *frozen().lock().unwrap() = Some(frame)
         }
         Err(err) => eprintln!("[shot] 冻结帧抓取失败：{err}"),
@@ -306,21 +386,38 @@ pub fn begin(app: &AppHandle) -> Option<serde_json::Value> {
         "y": oy,
         "width": sw,
         "height": sh,
+        "background": background,
     });
 
     if let Some(window) = overlay_window(app) {
         let _ = window.set_position(Position::Physical(PhysicalPosition::new(ox, oy)));
         let _ = window.set_size(Size::Physical(PhysicalSize::new(sw, sh)));
-        let _ = window.show();
-        
-        // 覆盖层显示出来后才从屏幕外恢复面板位置，这样用户看到的就是覆盖层，不会看到面板闪烁
-        std::thread::sleep(std::time::Duration::from_millis(16)); // 一帧时间
-        if let Some(ref window) = main_win {
-            let _ = window.set_position(Position::Physical(PhysicalPosition::new(0, 0)));
-        }
-        
-        let _ = window.set_focus();
-        let _ = window.emit("shot:begin", payload.clone());
+        disable_transitions(&window);
+
+        // 先让前端把背景图解码好，再显示窗口。
+        // 直接 show() 的话 WebView2 还没画出内容，用户先看到一帧空白 —— 那就是「闪屏」。
+        // capio 的做法同理：窗口显示前先把位图 composite 好，第一帧就是真实内容。
+        READY.store(false, Ordering::SeqCst);
+        let _ = window.emit("shot:prepare", payload.clone());
+
+        let app_bg = app.clone();
+        let payload_bg = payload.clone();
+        let main_bg = main_win.clone();
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(700);
+            while std::time::Instant::now() < deadline && !READY.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            if let Some(window) = app_bg.get_webview_window(SHOT_LABEL) {
+                let _ = window.show();
+                let _ = window.set_focus();
+                let _ = window.emit("shot:begin", payload_bg);
+            }
+            // 覆盖层已经显示出来，这时才把面板从屏幕外挪回来，用户看不到跳变
+            if let Some(ref window) = main_bg {
+                let _ = window.set_position(Position::Physical(PhysicalPosition::new(0, 0)));
+            }
+        });
         return Some(payload);
     }
 

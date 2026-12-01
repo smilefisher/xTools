@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 type Rect = { x: number; y: number; width: number; height: number };
+type ShotBegin = Rect & { background?: string | null };
 type Box = { x: number; y: number; w: number; h: number };
 
 type Op =
@@ -26,6 +27,8 @@ export default function Shot() {
   const [toast, setToast] = createSignal("");
   /// 光标位置：用于在选区上画十字准星，让用户看清当前落点
   const [cursorPos, setCursorPos] = createSignal<{ x: number; y: number } | null>(null);
+  /// 冻结帧背景图：显示「拍下来的画面」而不是实时桌面
+  const [background, setBackground] = createSignal<string>("");
   let toastTimer: number | undefined;
 
   const flash = (message: string) => {
@@ -46,10 +49,35 @@ export default function Shot() {
     const current = await invoke<Rect | null>("shot_rect").catch(() => null);
     if (current) setRect(current);
 
-    const unlisten = await listen<Rect>("shot:begin", (event) => {
+    // 后端先发 prepare（窗口还没显示），我们把背景图解码并画好后再让它显示，
+    // 这样用户看到的第一帧就是完整画面，不会闪一下空白。
+    const prepareOff = await listen<ShotBegin>("shot:prepare", async (event) => {
+      setRect(event.payload);
+      const bg = event.payload.background ?? "";
+      setBackground(bg);
+      reset();
+      requestAnimationFrame(() => fitCanvas());
+
+      // 等图片真正解码完成
+      if (bg) {
+        await new Promise<void>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve();
+          img.onerror = () => resolve();
+          img.src = bg;
+        });
+      }
+      // 再等两帧，确保浏览器真的把它画到了合成层上
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      void invoke("shot_ready").catch(() => {});
+    });
+    onCleanup(() => prepareOff());
+
+    const unlisten = await listen<ShotBegin>("shot:begin", (event) => {
       setRect(event.payload);
       reset();
-      // 覆盖层可能换到了另一块屏，画布尺寸要重新校准
       requestAnimationFrame(() => fitCanvas());
     });
     onCleanup(() => unlisten());
@@ -395,6 +423,10 @@ export default function Shot() {
       onPointerUp={onPointerUp}
       onPointerLeave={() => setCursorPos(null)}
     >
+      <Show when={background()}>
+        <img class="shot-background" src={background()} alt="" draggable={false} />
+      </Show>
+
       <canvas class="shot-canvas" ref={canvas} width={0} height={0} />
 
       <Show when={selection()}>

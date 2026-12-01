@@ -212,6 +212,19 @@ kbd {
 }
 
 /* ---------------- 截图覆盖层 ---------------- */
+/* 冻结帧背景：盖住实时桌面，避免任务栏/动画影响选区视觉 */
+.shot-background {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  object-fit: fill;
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+  image-rendering: pixelated;
+}
+
 .shot-layer {
   position: fixed;
   inset: 0;
