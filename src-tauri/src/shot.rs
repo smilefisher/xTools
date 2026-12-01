@@ -292,8 +292,11 @@ pub fn mark_ready() {
 /// 热键入口：打开/关闭覆盖窗。
 pub fn toggle(app: &AppHandle) {
     if let Some(window) = overlay_window(app) {
-        if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
+        // 必须用 Win32 真查：我们用 ShowWindow 直接隐藏，Tauri 内部状态还停在「可见」，
+        // 用它判断会导致每次按热键都走「隐藏」分支，永远打不开
+        if crate::win::really_visible(&window) {
+            disable_transitions(&window);
+            crate::win::hide_now(&window);
             return;
         }
     }
@@ -316,7 +319,7 @@ pub fn begin(app: &AppHandle) -> Option<serde_json::Value> {
     let mut any_hidden = false;
     for label in ["shot", crate::MAIN_LABEL] {
         if let Some(window) = app.get_webview_window(label) {
-            if window.is_visible().unwrap_or(false) {
+            if crate::win::really_visible(&window) {
                 crate::win::hide_now(&window);
                 any_hidden = true;
             }
@@ -409,8 +412,18 @@ pub fn begin(app: &AppHandle) -> Option<serde_json::Value> {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
             if let Some(window) = app_bg.get_webview_window(SHOT_LABEL) {
-                let _ = window.show();
+                // 用 Win32 显示：hide_now 之后 Tauri 的可见性缓存还是 true，
+                // 直接调 show() 会被当成空操作
+                crate::win::show_now(&window);
+                // 显示后校验：偶发显示不成功（窗口/合成竞态），重试几次
+                let mut tries = 0;
+                while !crate::win::really_visible(&window) && tries < 8 {
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                    crate::win::show_now(&window);
+                    tries += 1;
+                }
                 let _ = window.set_focus();
+                crate::win::force_foreground(&window);
                 let _ = window.emit("shot:begin", payload_bg);
             }
             // 覆盖层已经显示出来，这时才把面板从屏幕外挪回来，用户看不到跳变
@@ -549,7 +562,9 @@ pub fn commit(
 
 pub fn cancel(app: &AppHandle) {
     if let Some(window) = overlay_window(app) {
-        let _ = window.hide();
+        // 关掉过渡动画再隐藏，否则 Esc 会看到窗口「缩一下」的 DWM 动画
+        disable_transitions(&window);
+        crate::win::hide_now(&window);
     }
 }
 

@@ -89,6 +89,24 @@ pub fn hide_now(window: &WebviewWindow) {
 #[cfg(not(windows))]
 pub fn hide_now(_window: &WebviewWindow) {}
 
+/// 立即显示窗口（Win32 直调）。
+/// 与 `hide_now` 配套：绕过 Tauri 的可见性缓存，否则隐藏后再 `show()` 会被当成空操作。
+#[cfg(windows)]
+pub fn show_now(window: &WebviewWindow) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOW};
+
+    if let Ok(hwnd) = window.hwnd() {
+        let handle = HWND(hwnd.0 as *mut core::ffi::c_void);
+        unsafe {
+            let _ = ShowWindow(handle, SW_SHOW);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn show_now(_window: &WebviewWindow) {}
+
 /// 等待桌面合成把当前帧刷完，避免抓到「刚隐藏但还没重绘」的画面。
 #[cfg(windows)]
 pub fn flush_composition() {

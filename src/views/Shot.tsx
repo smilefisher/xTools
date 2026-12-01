@@ -415,6 +415,33 @@ export default function Shot() {
     { id: "mosaic", label: "马赛克" },
   ];
 
+  /// 工具栏位置：优先放选区下方，下方放不下才放上方，都放不下就贴选区内侧底部
+  const toolbarStyle = (sel: Box) => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const GAP = 8;
+    // 一行按钮 + 内边距，估个高度够用即可
+    const H = 46;
+    const W = 520;
+
+    let top: number;
+    if (sel.y + sel.h + GAP + H <= vh) {
+      top = sel.y + sel.h + GAP;
+    } else if (sel.y - GAP - H >= 0) {
+      top = sel.y - GAP - H;
+    } else {
+      top = Math.max(sel.y + sel.h - H - GAP, GAP);
+    }
+
+    let left = sel.x;
+    if (left + W > vw - GAP) {
+      left = Math.max(vw - W - GAP, GAP);
+    }
+    if (left < GAP) left = GAP;
+
+    return { left: `${left}px`, top: `${top}px` };
+  };
+
   return (
     <div
       class="shot-layer"
@@ -449,10 +476,7 @@ export default function Shot() {
             <Show when={sel().w > 8 && sel().h > 8 && !dragging()}>
               <div
                 class="shot-toolbar"
-                style={{
-                  left: `${sel().x}px`,
-                  top: `${Math.max(sel().y - 46, 8)}px`,
-                }}
+                style={toolbarStyle(sel())}
                 // 关键：不阻止 pointerdown 的话，点按钮会被外层当成「重新拉选区」，
                 // 选区被重置成 0×0，随后 commit 直接判「选区太小」
                 onPointerDown={(event) => event.stopPropagation()}
