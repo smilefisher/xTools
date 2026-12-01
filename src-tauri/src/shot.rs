@@ -81,7 +81,7 @@ fn restore_own_windows(app: &AppHandle) {
     };
     for label in labels {
         if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.show();
+            crate::win::show_now(&window);
         }
     }
 }
@@ -264,9 +264,9 @@ pub fn start_native(app: &AppHandle) {
 
         let selection = crate::overlay_native::pick_region(&app);
 
-        // 立刻恢复面板
+        // 立刻恢复面板（Win32 显示，否则 Tauri 缓存会让 show() 变成空操作）
         if let Some(ref window) = main_win {
-            let _ = window.show();
+            crate::win::show_now(window);
         }
         restore_own_windows(&app);
 
@@ -502,7 +502,10 @@ pub fn commit(
         return Err("选区太小".into());
     }
     if let Some(window) = overlay_window(app) {
-        let _ = window.hide();
+        // 用 Win32 隐藏：窗口是用 show_now() 显示的，Tauri 内部状态仍是「隐藏」，
+        // 直接调 hide() 会被当成空操作，覆盖层就一直留在屏幕上
+        disable_transitions(&window);
+        crate::win::hide_now(&window);
     }
     // 覆盖层已隐藏；优先用冻结帧裁剪，拿不到再现场抓（保底）
     let mut frame = {
