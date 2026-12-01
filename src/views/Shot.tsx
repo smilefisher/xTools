@@ -415,15 +415,15 @@ export default function Shot() {
     { id: "mosaic", label: "马赛克" },
   ];
 
-  /// 工具栏位置：优先放选区下方，下方放不下才放上方，都放不下就贴选区内侧底部
+  /// 工具栏位置：优先贴在选区右下角外侧；下方没空间就翻到上方；都不行就贴选区内侧底部
   const toolbarStyle = (sel: Box) => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const GAP = 8;
-    // 一行按钮 + 内边距，估个高度够用即可
-    const H = 46;
-    const W = 520;
+    const H = 46; // 工具栏高度（一行按钮 + 内边距）
+    const W = 520; // 宽度估算
 
+    // 纵向：优先下方
     let top: number;
     if (sel.y + sel.h + GAP + H <= vh) {
       top = sel.y + sel.h + GAP;
@@ -433,11 +433,10 @@ export default function Shot() {
       top = Math.max(sel.y + sel.h - H - GAP, GAP);
     }
 
-    let left = sel.x;
-    if (left + W > vw - GAP) {
-      left = Math.max(vw - W - GAP, GAP);
-    }
+    // 横向：优先右对齐选区右边缘
+    let left = sel.x + sel.w - W;
     if (left < GAP) left = GAP;
+    if (left + W > vw - GAP) left = Math.max(vw - W - GAP, GAP);
 
     return { left: `${left}px`, top: `${top}px` };
   };

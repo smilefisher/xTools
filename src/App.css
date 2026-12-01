@@ -451,6 +451,9 @@ kbd {
   background: rgb(28 30 34 / 0.96);
   border: 1px solid rgb(255 255 255 / 0.12);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+  /* 工具栏挂在 .shot-selection 内部，而选区是 pointer-events: none，
+     不重新打开的话按钮点不到，点击会穿透去重新拉选区 */
+  pointer-events: auto;
 }
 
 .shot-toolbar button {
