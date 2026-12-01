@@ -156,6 +156,12 @@ export default function Shot() {
 
   const onPointerDown = (event: PointerEvent) => {
     if (busy()) return;
+
+    // 点工具栏时绝对不能 setPointerCapture：
+    // 捕获之后所有指针事件都被重定向到图层，按钮永远收不到点击
+    const target = event.target as HTMLElement | null;
+    if (target?.closest?.(".shot-toolbar")) return;
+
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     start = { x: event.clientX, y: event.clientY };
 
