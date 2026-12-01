@@ -166,6 +166,11 @@ export default function Shot() {
     start = { x: event.clientX, y: event.clientY };
 
     const activeTool = tool();
+    // 已有选区且没选工具时，选区内的按下不重开选区（否则一碰就重置）
+    if (selection() && !activeTool && insideSelection(start.x, start.y)) {
+      setDragging(null);
+      return;
+    }
     if (selection() && activeTool && insideSelection(start.x, start.y)) {
       setDragging("draw");
       setDraft(makeOp(activeTool, start.x, start.y, start.x, start.y));
@@ -258,8 +263,8 @@ export default function Shot() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.restore();
 
-    // 画十字准星：截图时光标不明显，用贯穿全屏的准星 + 坐标提示
-    if (cursor) {
+    // 画十字准星：只在「还没选区」时显示，选完之后不该再是选图状态
+    if (cursor && !box) {
       const scale = dpr();
       ctx.save();
       ctx.strokeStyle = "rgba(235, 64, 52, 0.85)";
@@ -450,6 +455,7 @@ export default function Shot() {
   return (
     <div
       class="shot-layer"
+      classList={{ "has-selection": !!selection() }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}

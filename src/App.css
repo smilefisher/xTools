@@ -234,6 +234,11 @@ kbd {
   user-select: none;
 }
 
+/* 选完之后退出「十字准星」状态，光标恢复箭头 */
+.shot-layer.has-selection {
+  cursor: default;
+}
+
 .shot-selection {
   position: absolute;
   border: 1px solid #5b8cff;
