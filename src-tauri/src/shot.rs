@@ -15,6 +15,16 @@ use crate::capture;
 pub const SHOT_LABEL: &str = "shot";
 
 static PINS: OnceLock<Mutex<HashMap<u32, Vec<u8>>>> = OnceLock::new();
+/// 每张贴图的原始像素尺寸，缩放的基准（避免连乘累积误差）
+static PIN_BASE: OnceLock<Mutex<HashMap<u32, (u32, u32)>>> = OnceLock::new();
+
+fn pin_base() -> &'static Mutex<HashMap<u32, (u32, u32)>> {
+    PIN_BASE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn pin_base_size(id: u32) -> Option<(u32, u32)> {
+    pin_base().lock().ok()?.get(&id).copied()
+}
 /// 前端把背景图画好了没有。显示覆盖层前要等它为 true，否则会闪一帧空白。
 static READY: AtomicBool = AtomicBool::new(false);
 static LAST_RECT: OnceLock<Mutex<Option<(i32, i32, u32, u32)>>> = OnceLock::new();
@@ -639,6 +649,9 @@ fn create_pin(app: &AppHandle, frame: &capture::Frame, x: i32, y: i32) -> Result
         {
             Ok(window) => {
                 kill_drop_shadow(&window);
+                if let Ok(mut guard) = pin_base().lock() {
+                    guard.insert(id, (pixel_w, pixel_h));
+                }
                 // 按物理像素精确对齐，避免 logical→physical 取整后图片被拉伸出一条缝
                 let _ = window.set_size(Size::Physical(PhysicalSize::new(outer_w, outer_h)));
                 let _ = window.set_position(Position::Physical(PhysicalPosition::new(outer_x, outer_y)));
@@ -664,14 +677,22 @@ pub fn zoom_pin(app: &AppHandle, id: u32, factor: f64) -> Result<(), String> {
 
     let size = window.inner_size().map_err(|e| e.to_string())?;
     let scale = window.scale_factor().unwrap_or(1.0);
-    let logical = size.to_logical::<f64>(scale);
+
+    // 用「物理像素」算，并记录每个贴图的原始尺寸作为基准。
+    // 原来用 inner_size() 连乘，反复缩放会累积 logical↔physical 的取整误差，
+    // 越缩越偏、还容易变成 47x47 这种怪尺寸。
+    let base = pin_base_size(id).unwrap_or((size.width, size.height));
     let factor = factor.clamp(0.25, 4.0);
 
-    let width = (logical.width * factor).clamp(48.0, 4000.0);
-    let height = (logical.height * factor).clamp(48.0, 4000.0);
+    let current_ratio = size.width as f64 / base.0.max(1) as f64;
+    let next_ratio = (current_ratio * factor).clamp(0.2, 6.0);
 
+    let width = ((base.0 as f64 * next_ratio).round() as u32).max(24);
+    let height = ((base.1 as f64 * next_ratio).round() as u32).max(24);
+
+    let _ = scale;
     window
-        .set_size(tauri::Size::Logical(tauri::LogicalSize::new(width, height)))
+        .set_size(tauri::Size::Physical(tauri::PhysicalSize::new(width, height)))
         .map_err(|e| e.to_string())
 }
 

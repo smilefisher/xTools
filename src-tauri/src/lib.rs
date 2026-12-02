@@ -703,6 +703,8 @@ pub fn run() {
             cmd::shot_cancel,
             cmd::pin_image,
             cmd::pin_close,
+            cmd::pin_zoom,
+            cmd::pin_copy,
             cmd::json_format,
             cmd::json_minify,
             cmd::json_validate,
