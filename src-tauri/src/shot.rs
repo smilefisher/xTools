@@ -655,7 +655,12 @@ fn create_pin(app: &AppHandle, frame: &capture::Frame, x: i32, y: i32) -> Result
                 // 按物理像素精确对齐，避免 logical→physical 取整后图片被拉伸出一条缝
                 let _ = window.set_size(Size::Physical(PhysicalSize::new(outer_w, outer_h)));
                 let _ = window.set_position(Position::Physical(PhysicalPosition::new(outer_x, outer_y)));
+                // 显式显示：transparent 窗口有时不会自动出现在屏幕上，
+                // 用 Win32 直调保证它真的显示出来（Tauri 的 show() 也可能被缓存吃掉）
+                crate::win::show_now(&window);
                 let _ = window.set_focus();
+                crate::win::force_foreground(&window);
+                eprintln!("[pin] 贴图窗已创建 id={id} {outer_w}x{outer_h}");
             }
             Err(err) => eprintln!("[pin] 创建贴图窗失败：{err}"),
         }
@@ -677,6 +682,7 @@ pub fn zoom_pin(app: &AppHandle, id: u32, factor: f64) -> Result<(), String> {
 
     let size = window.inner_size().map_err(|e| e.to_string())?;
     let scale = window.scale_factor().unwrap_or(1.0);
+    eprintln!("[pin] zoom 进入 id={id} factor={factor} 当前={}x{}", size.width, size.height);
 
     // 用「物理像素」算，并记录每个贴图的原始尺寸作为基准。
     // 原来用 inner_size() 连乘，反复缩放会累积 logical↔physical 的取整误差，
@@ -691,6 +697,7 @@ pub fn zoom_pin(app: &AppHandle, id: u32, factor: f64) -> Result<(), String> {
     let height = ((base.1 as f64 * next_ratio).round() as u32).max(24);
 
     let _ = scale;
+    eprintln!("[pin] zoom 设置 {width}x{height}");
     window
         .set_size(tauri::Size::Physical(tauri::PhysicalSize::new(width, height)))
         .map_err(|e| e.to_string())
