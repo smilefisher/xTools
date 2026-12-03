@@ -64,7 +64,11 @@ fn hide_own_windows(app: &AppHandle) {
         }
         if visible {
             crate::win::hide_now(&window);
-            hidden.push(label);
+            // 主面板不记入恢复列表：它是为「干净画面」临时藏起来的，
+            // 截图结束不该再弹回来（会让用户看到闪一下）
+            if label != crate::MAIN_LABEL {
+                hidden.push(label);
+            }
         }
     }
     // 兜底：枚举不到时按已知 label 逐个处理
@@ -73,7 +77,9 @@ fn hide_own_windows(app: &AppHandle) {
             if let Some(window) = app.get_webview_window(label) {
                 if crate::win::really_visible(&window) {
                     crate::win::hide_now(&window);
-                    hidden.push(label.to_string());
+                    if label != crate::MAIN_LABEL {
+                        hidden.push(label.to_string());
+                    }
                 }
             }
         }
@@ -90,6 +96,25 @@ fn restore_own_windows(app: &AppHandle) {
         Err(_) => Vec::new(),
     };
     for label in labels {
+        if let Some(window) = app.get_webview_window(&label) {
+            crate::win::show_now(&window);
+        }
+    }
+}
+
+/// 只恢复贴图窗，不动主面板/JSON/设置。
+/// 提交完截图后主面板不该重新弹出来（用户已经离开面板流程了）。
+fn restore_pins_only(app: &AppHandle) {
+    use tauri::Manager;
+
+    let labels: Vec<String> = match hidden_for_capture().lock() {
+        Ok(mut guard) => std::mem::take(&mut *guard),
+        Err(_) => Vec::new(),
+    };
+    for label in labels {
+        if !label.starts_with("pin-") {
+            continue;
+        }
         if let Some(window) = app.get_webview_window(&label) {
             crate::win::show_now(&window);
         }
@@ -530,7 +555,10 @@ pub fn commit(
             }
         }
     };
-    restore_own_windows(app);
+    // 这里不恢复主面板：它是在 begin() 抓帧时为「干净画面」而隐藏的，
+    // 用户按 F1 后就离开了面板流程，提交完再弹出来会「闪一下」。
+    // 贴图窗则要恢复——它们本来就该留在屏幕上。
+    restore_pins_only(app);
     if !ops.is_empty() {
         crate::annotate::apply(&mut frame, ops);
     }
@@ -698,9 +726,18 @@ pub fn zoom_pin(app: &AppHandle, id: u32, factor: f64) -> Result<(), String> {
 
     let _ = scale;
     eprintln!("[pin] zoom 设置 {width}x{height}");
-    window
-        .set_size(tauri::Size::Physical(tauri::PhysicalSize::new(width, height)))
-        .map_err(|e| e.to_string())
+    // 以窗口中心为锚点缩放：只改尺寸会让窗口「往右下长」，
+    // 看起来像图片被裁掉一块。按中心保持不动才是等比缩放的手感。
+    let pos = window.outer_position().ok();
+    let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(width, height)));
+    if let (Some(origin), Ok(new_size)) = (pos, window.outer_size()) {
+        let dx = (size.width as i64 - new_size.width as i64) / 2;
+        let dy = (size.height as i64 - new_size.height as i64) / 2;
+        let nx = origin.x + dx as i32;
+        let ny = origin.y + dy as i32;
+        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(nx, ny)));
+    }
+    Ok(())
 }
 
 /// 把贴图重新塞回剪贴板（右键菜单「复制」）。
@@ -804,8 +841,19 @@ pub const SETTINGS_LABEL: &str = "settings";
 
 pub fn open_settings(app: &AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
-        let _ = window.show();
+        // 已存在：用 Win32 显示并抢前台。
+        // 只调 show() 的话，窗口可能藏在主面板后面，看起来像「没打开」。
+        crate::win::show_now(&window);
         let _ = window.set_focus();
+        crate::win::force_foreground(&window);
+        // 校验：显示后如果仍不可见，说明被其它窗口压住了，再抢一次
+        if !crate::win::really_visible(&window) {
+            let _ = window.set_focus();
+            crate::win::force_foreground(&window);
+        }
+        if crate::debug_on() {
+            eprintln!("[settings] 已显示已有窗口 visible={}", crate::win::really_visible(&window));
+        }
         return Ok(());
     }
 
@@ -824,7 +872,13 @@ pub fn open_settings(app: &AppHandle) -> Result<(), String> {
         .build()
         {
             Ok(window) => {
+                // 新建后也要 Win32 显示 + 抢前台，否则可能被主面板压住
+                crate::win::show_now(&window);
                 let _ = window.set_focus();
+                crate::win::force_foreground(&window);
+                if crate::debug_on() {
+                    eprintln!("[settings] 窗口已创建 visible={}", crate::win::really_visible(&window));
+                }
             }
             Err(err) => eprintln!("[settings] 创建窗口失败：{err}"),
         }

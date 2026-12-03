@@ -9,3 +9,6 @@ bench-latency.json
 src-tauri/gen/
 src-tauri/binaries/
 .DS_Store
+
+# 与 xTools 无关的分析材料/工具（Ghidra、JDK、下载物等）
+_scratch/

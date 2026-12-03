@@ -735,8 +735,14 @@ kbd {
   outline-color: rgb(120 165 255 / 1);
 }
 
-/* 贴图 1:1 渲染：不插值，避免边缘重采样 */
+/* 贴图缩放渲染：
+   1:1 显示时用 pixelated 保证像素锐利；
+   放大/缩小时改用平滑插值，否则最近邻重采样会让图片变成马赛克、糊成一片。 */
 .pin-image {
+  image-rendering: auto;
+}
+
+.pin-image[data-scale="1"] {
   image-rendering: pixelated;
 }
 

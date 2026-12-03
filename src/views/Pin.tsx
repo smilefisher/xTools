@@ -8,6 +8,18 @@ export default function Pin(props: { id: number }) {
   const [opacity, setOpacity] = createSignal(1);
   const [menu, setMenu] = createSignal<{ x: number; y: number } | null>(null);
   const [hint, setHint] = createSignal("");
+  /// 当前显示比例（窗口尺寸 / 原始像素）。用于决定图片用锐利还是平滑渲染。
+  const [ratio, setRatio] = createSignal(1);
+
+  const trackRatio = () => {
+    const n = natural();
+    if (!n || n.w === 0) return;
+    const w = window.innerWidth;
+    const r = (w * (window.devicePixelRatio || 1)) / n.w;
+    setRatio(Math.abs(r - 1) < 0.02 ? 1 : r);
+  };
+
+
 
   onMount(async () => {
     void invoke("log_frontend", { message: `pin view mounted id=${props.id}` }).catch(() => {});
@@ -42,6 +54,9 @@ export default function Pin(props: { id: number }) {
   const zoom = async (factor: number) => {
     try {
       await invoke("pin_zoom", { id: props.id, factor });
+      // 窗口尺寸变了，重新算显示比例以切换渲染策略
+      requestAnimationFrame(trackRatio);
+      window.setTimeout(trackRatio, 60);
     } catch (err) {
       flash(String(err));
     }
@@ -78,16 +93,13 @@ export default function Pin(props: { id: number }) {
           class="pin-image"
           src={src()}
           alt=""
-          style={{
-            opacity: opacity(),
-            width: natural() ? `${natural()!.w}px` : "100%",
-            height: natural() ? `${natural()!.h}px` : "100%",
-          }}
+          style={{ opacity: opacity() }}
           draggable={false}
           data-tauri-drag-region
           onLoad={(event) => {
             const img = event.currentTarget;
             setNatural({ w: img.naturalWidth, h: img.naturalHeight });
+            requestAnimationFrame(trackRatio);
           }}
           onDblClick={() => void invoke("pin_close", { id: props.id })}
           onContextMenu={(event) => {

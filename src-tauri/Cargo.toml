@@ -23,6 +23,7 @@ xtools-indexer = { path = "../crates/indexer" }
 xtools-pipe = { path = "../crates/pipe" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 pinyin = "0.10"
+base64 = "0.22"
 winreg = "0.55"
 
 [target.'cfg(windows)'.dependencies]

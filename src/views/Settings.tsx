@@ -238,7 +238,12 @@ export default function SettingsView() {
                 <button
                   class="hotkey-field"
                   classList={{ recording: recording() === "hotkey" }}
-                  onMouseDown={() => setRecording("hotkey")}
+                  onMouseDown={(event) => {
+                    // button 在 mousedown 后不会自动获得焦点，不手动 focus 的话
+                    // 后续 keydown 永远收不到，组合键就录不进来
+                    event.currentTarget.focus();
+                    setRecording("hotkey");
+                  }}
                   onKeyDown={(event) => recordHotkey("hotkey", event)}
                   onBlur={() => setRecording(null)}
                   title="点击后按下组合键"
@@ -253,7 +258,10 @@ export default function SettingsView() {
                 <button
                   class="hotkey-field"
                   classList={{ recording: recording() === "shot_hotkey" }}
-                  onMouseDown={() => setRecording("shot_hotkey")}
+                  onMouseDown={(event) => {
+                    event.currentTarget.focus();
+                    setRecording("shot_hotkey");
+                  }}
                   onKeyDown={(event) => recordHotkey("shot_hotkey", event)}
                   onBlur={() => setRecording(null)}
                   title="点击后按下组合键"
